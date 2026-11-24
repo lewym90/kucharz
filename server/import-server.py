@@ -22,7 +22,7 @@ from collections import defaultdict, deque
 PORT = int(os.environ.get('IMPORT_PORT', '8795'))
 GEMINI_KEY = os.environ.get('GEMINI_API_KEY', '')
 GEMINI_BASE = os.environ.get('GEMINI_BASE', 'https://generativelanguage.googleapis.com/v1beta')
-MODELS = [m for m in os.environ.get('GEMINI_MODELS', 'gemini-3.6-flash,gemini-3.5-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-2.5-flash').split(',') if m]
+MODELS = [m for m in os.environ.get('GEMINI_MODELS', 'gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite').split(',') if m]
 YTDLP = os.environ.get('YTDLP', shutil.which('yt-dlp') or 'yt-dlp')
 ALLOW_ORIGINS = [o for o in os.environ.get('ALLOW_ORIGINS', 'https://lewym90.github.io').split(',') if o]
 PER_HOUR = int(os.environ.get('IMPORT_PER_HOUR', '25'))
@@ -556,28 +556,42 @@ def gemini_call(contents_parts, schema=True, tools=None, temperature=0.15, timeo
     body = {'contents': [{'parts': contents_parts}], 'generationConfig': cfg}
     if tools:
         body['tools'] = tools
-    last = None
-    for model in (models or MODELS):
-        url = '%s/models/%s:generateContent' % (GEMINI_BASE, model)
-        req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_KEY})
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                data = json.loads(r.read())
-            cand = data['candidates'][0]
-            txt = ''.join(p.get('text', '') for p in cand['content']['parts'] if not p.get('thought'))
-            return (json.loads(txt) if schema else txt), data
-        except urllib.error.HTTPError as e:
-            last = 'HTTP %s' % e.code
+    last, codes, dead, t0 = None, set(), set(), time.time()
+    for rnd in range(3):  # przeciążenie (503) albo chwilowy limit (429) zwykle mija po kilku sekundach – kolejne podejścia
+        if rnd:
+            time.sleep(4 * rnd)
+        for model in (models or MODELS):
+            if model in dead:
+                continue
+            url = '%s/models/%s:generateContent' % (GEMINI_BASE, model)
+            req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_KEY})
             try:
-                msg = json.loads(e.read()).get('error', {}).get('message', '')
-            except Exception:
-                msg = ''
-            gem_err(model, '%s %s' % (last, msg))
-            continue
-        except Exception as e:
-            last = type(e).__name__
-            gem_err(model, '%s %s' % (last, str(e)[:150]))
-            continue
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    data = json.loads(r.read())
+                cand = data['candidates'][0]
+                txt = ''.join(p.get('text', '') for p in cand['content']['parts'] if not p.get('thought'))
+                if schema:
+                    return json.loads(txt), data
+                return txt, data
+            except urllib.error.HTTPError as e:
+                last = 'HTTP %s' % e.code
+                codes.add(e.code)
+                try:
+                    msg = json.loads(e.read()).get('error', {}).get('message', '')
+                except Exception:
+                    msg = ''
+                gem_err(model, '%s %s' % (last, msg))
+                if e.code in (400, 401, 403, 404):
+                    dead.add(model)
+            except Exception as e:
+                last = type(e).__name__
+                gem_err(model, '%s %s' % (last, str(e)[:150]))
+        if len(dead) >= len(models or MODELS) or time.time() - t0 > 110:
+            break
+    if codes and codes <= {503, 500}:
+        raise Fail('gemini', 'Serwery AI Google są teraz przeciążone (to po ich stronie). Spróbuj ponownie za kilka minut.')
+    if 429 in codes and not (codes - {429, 503, 500, 404}):
+        raise Fail('gemini', 'Skończył się dzienny limit darmowego klucza AI. Spróbuj ponownie jutro albo wklej tekst przepisu.')
     raise Fail('gemini', 'Gemini nie odpowiedział (%s).' % last)
 
 
@@ -1019,10 +1033,34 @@ def _do_import(body):
                                   'albo dodaj zrzuty ekranu w zakładce „Ze zdjęć”.' % site)
         raise Fail('no_recipe', 'Obejrzałem film i przeczytałem opis, ale nie znalazłem w nich przepisu (składników i sposobu przygotowania). '
                                 'Jeśli przepis jest np. na zdjęciach w karuzeli, dodaj zrzuty ekranu w zakładce „Ze zdjęć”.')
-    r = from_page(url, url)
+    try:
+        r = from_page(url, url)
+    except Fail as e:
+        if e.code != 'fetch' or not GEMINI_KEY:
+            raise
+        r = from_url_ai(url)
     if r:
         return r
     raise Fail('no_recipe', 'Nie znalazłem na tej stronie przepisu. Skopiuj tekst przepisu i wklej go w zakładce „Wklej tekst”.')
+
+
+def from_url_ai(url):
+    """Strona blokuje nasz serwer (np. Cloudflare) – Gemini otwiera ją sam przez narzędzie url_context."""
+    head = PROMPT % {'units': ', '.join(UNITS), 'tags': ', '.join(TAGS), 'kind': 'strona internetowa z przepisem – otwórz ją narzędziem url_context'}
+    head += ('\n\nAdres strony: %s\nOdpowiedz WYŁĄCZNIE obiektem JSON zgodnym z tym schematem (bez komentarzy i bez ```):\n%s'
+             % (url, json.dumps(SCHEMA, ensure_ascii=False)))
+    txt, data = gemini_call([{'text': head}], schema=False, tools=[{'url_context': {}}], timeout=120)
+    m = re.search(r'\{.*\}', txt or '', re.S)
+    try:
+        g = json.loads(m.group(0)) if m else {}
+    except Exception:
+        g = {}
+    if g.get('found'):
+        n = norm_recipe(g, url, 'strona+gemini-url')
+        if valid(n):
+            img = g.get('image') if isinstance(g.get('image'), str) else None
+            return with_image(n, [img] if img else [])
+    raise Fail('fetch', 'Ta strona blokuje automatyczne pobieranie, a AI też nie dało rady jej otworzyć. Skopiuj tekst przepisu i wklej go w zakładce „Wklej tekst”.')
 
 
 def from_page(page_url, source_url):
@@ -1416,7 +1454,7 @@ class H(BaseHTTPRequestHandler):
         if urllib.parse.urlparse(self.path).path.startswith('/sync/'):
             return sync_get(self, urllib.parse.urlparse(self.path).path)
         if urllib.parse.urlparse(self.path).path in ('/health', '/zdrowie'):
-            return self.send(200, {'ok': True, 'v': 11, 'features': ['po-polsku', 'youtube-ai', 'synchronizacja', 'komentarze', 'zdjecia', 'lodowka', 'zdjecie-dania', 'instagram-zapas'], 'gemini': bool(GEMINI_KEY), 'gemini_errors': list(GEMINI_ERRS)[-5:], 'ytdlp': bool(shutil.which(YTDLP) or os.path.exists(YTDLP)), 'ffmpeg': bool(shutil.which('ffmpeg'))})
+            return self.send(200, {'ok': True, 'v': 12, 'features': ['strona-przez-ai', 'po-polsku', 'youtube-ai', 'synchronizacja', 'komentarze', 'zdjecia', 'lodowka', 'zdjecie-dania', 'instagram-zapas'], 'gemini': bool(GEMINI_KEY), 'gemini_errors': list(GEMINI_ERRS)[-5:], 'ytdlp': bool(shutil.which(YTDLP) or os.path.exists(YTDLP)), 'ffmpeg': bool(shutil.which('ffmpeg'))})
         self.send(404, {'ok': False, 'error': 'nie znaleziono'})
 
     def do_POST(self):
