@@ -536,7 +536,15 @@ MATERIAŁ (%(kind)s):
 """
 
 
-def gemini_call(contents_parts, schema=True, tools=None, temperature=0.15, timeout=120, extra=None):
+GEMINI_ERRS = deque(maxlen=12)  # ostatnie błędy Gemini (widać je w /health – do diagnozy bez logowania na serwer)
+
+
+def gem_err(model, what):
+    GEMINI_ERRS.append({'t': time.strftime('%Y-%m-%d %H:%M:%S'), 'model': model, 'err': str(what)[:220]})
+    print('[gemini] %s: %s' % (model, str(what)[:300]), file=sys.stderr, flush=True)
+
+
+def gemini_call(contents_parts, schema=True, tools=None, temperature=0.15, timeout=120, extra=None, models=None):
     """Jedno wywołanie Gemini z kolejnymi modelami na liście. Zwraca (dict albo tekst, cała odpowiedź)."""
     if not GEMINI_KEY:
         raise Fail('no_key', 'Serwer nie ma klucza Gemini.')
@@ -549,7 +557,7 @@ def gemini_call(contents_parts, schema=True, tools=None, temperature=0.15, timeo
     if tools:
         body['tools'] = tools
     last = None
-    for model in MODELS:
+    for model in (models or MODELS):
         url = '%s/models/%s:generateContent' % (GEMINI_BASE, model)
         req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_KEY})
         try:
@@ -560,18 +568,22 @@ def gemini_call(contents_parts, schema=True, tools=None, temperature=0.15, timeo
             return (json.loads(txt) if schema else txt), data
         except urllib.error.HTTPError as e:
             last = 'HTTP %s' % e.code
-            if e.code in (400, 429, 500, 503, 404):
-                continue
-            break
+            try:
+                msg = json.loads(e.read()).get('error', {}).get('message', '')
+            except Exception:
+                msg = ''
+            gem_err(model, '%s %s' % (last, msg))
+            continue
         except Exception as e:
             last = type(e).__name__
+            gem_err(model, '%s %s' % (last, str(e)[:150]))
             continue
     raise Fail('gemini', 'Gemini nie odpowiedział (%s).' % last)
 
 
-def gemini(parts, kind, timeout=120, extra=None):
+def gemini(parts, kind, timeout=120, extra=None, models=None):
     head = PROMPT % {'units': ', '.join(UNITS), 'tags': ', '.join(TAGS), 'kind': kind}
-    return gemini_call([{'text': head}] + parts, timeout=timeout, extra=extra)[0]
+    return gemini_call([{'text': head}] + parts, timeout=timeout, extra=extra, models=models)[0]
 
 
 # ───────────────────────── film ─────────────────────────
@@ -775,7 +787,8 @@ def download_media(url, dur):
 def norm_recipe(r, url='', how=''):
     ings = []
     for i in r.get('ingredients') or []:
-        name = re.sub(r'\s+', ' ', str(i.get('name') or '')).strip(' ,.-')
+        name = re.sub(r'\s+', ' ', str(i.get('name') or ''))
+        name = re.sub(r'\(\s*\(([^()]*)\)\s*\)', r'(\1)', name).strip(' ,.-')
         if not name:
             continue
         q = i.get('qty')
@@ -802,6 +815,40 @@ def norm_recipe(r, url='', how=''):
         'tags': tags, 'ingredients': ings, 'steps': steps, 'tip': (str(r['tip']).strip() or None) if r.get('tip') else None,
         'source': url, 'how': how,
     }
+
+
+EN_WORDS = set('the and with until into over then add mix stir cup cups tsp tbsp minutes minute remaining whisk cool heat '
+               'remove pour serve sprinkle bake chill whip soft gently cream sugar milk butter flour powder unsweetened '
+               'chopped large small fresh cold warm of to in for on or your each about'.split())
+PL_WORDS = set('i z w na do się oraz aż minut minuty dodaj wymieszaj pokrój piecz gotuj smaż podawaj łyżka łyżki łyżeczka '
+               'szklanka mąka mleko masło cukier sól pieprz jajka ser woda olej'.split())
+
+
+def is_polish(r):
+    """Czy gotowy przepis jest po polsku (żeby nigdy nie oddać przepisu po angielsku)."""
+    txt = ' '.join([r.get('title', '')] + [i['name'] for i in r.get('ingredients') or []] + list(r.get('steps') or [])).lower()
+    words = re.findall(r"[a-ząćęłńóśźż]+", txt)
+    en = sum(w in EN_WORDS for w in words)
+    pl = sum(w in PL_WORDS for w in words) + len(re.findall(r'[ąćęłńóśźż]', txt)) // 3
+    return not (en >= 4 and en > pl)
+
+
+def to_polish(r):
+    """Przepis w obcym języku → AI tłumaczy i porządkuje. Gdy AI nie odpowiada – jasny komunikat zamiast przepisu po angielsku."""
+    models = [m for m in MODELS if 'lite' in m] + [m for m in MODELS if 'lite' not in m]
+    src = json.dumps({k: r.get(k) for k in ('title', 'summary', 'category', 'minutes', 'difficulty', 'servings', 'cuisine', 'ingredients', 'steps', 'tip')}, ensure_ascii=False)
+    try:
+        g = gemini([{'text': src}], 'przepis w obcym języku (JSON) – przetłumacz WSZYSTKO na polski, przelicz miary na metryczne i popraw kategorię', models=models)
+        n = norm_recipe(g, r.get('source', ''), (r.get('how') or '') + '+tłumaczenie') if g.get('found') else None
+        if n and valid(n) and is_polish(n):
+            n['image'] = r.get('image')
+            for k in ('warning',):
+                if r.get(k):
+                    n[k] = r[k]
+            return n
+    except Fail:
+        pass
+    raise Fail('translate', 'Przepis jest w obcym języku, a tłumacz AI chwilowo nie odpowiada (pewnie dzienny limit darmowego klucza). Spróbuj ponownie za kilka minut.')
 
 
 def valid(r):
@@ -831,6 +878,13 @@ def structure(text, kind, url, how_prefix):
 
 
 def do_import(body):
+    r = _do_import(body)
+    if r and not is_polish(r):
+        r = to_polish(r)
+    return r
+
+
+def _do_import(body):
     if body.get('images'):
         return from_images(body.get('images'), (body.get('text') or '').strip())
     text = (body.get('text') or '').strip()
@@ -1362,7 +1416,7 @@ class H(BaseHTTPRequestHandler):
         if urllib.parse.urlparse(self.path).path.startswith('/sync/'):
             return sync_get(self, urllib.parse.urlparse(self.path).path)
         if urllib.parse.urlparse(self.path).path in ('/health', '/zdrowie'):
-            return self.send(200, {'ok': True, 'v': 10, 'features': ['youtube-ai', 'synchronizacja', 'komentarze', 'zdjecia', 'lodowka', 'zdjecie-dania', 'instagram-zapas'], 'gemini': bool(GEMINI_KEY), 'ytdlp': bool(shutil.which(YTDLP) or os.path.exists(YTDLP)), 'ffmpeg': bool(shutil.which('ffmpeg'))})
+            return self.send(200, {'ok': True, 'v': 11, 'features': ['po-polsku', 'youtube-ai', 'synchronizacja', 'komentarze', 'zdjecia', 'lodowka', 'zdjecie-dania', 'instagram-zapas'], 'gemini': bool(GEMINI_KEY), 'gemini_errors': list(GEMINI_ERRS)[-5:], 'ytdlp': bool(shutil.which(YTDLP) or os.path.exists(YTDLP)), 'ffmpeg': bool(shutil.which('ffmpeg'))})
         self.send(404, {'ok': False, 'error': 'nie znaleziono'})
 
     def do_POST(self):
