@@ -680,6 +680,49 @@ def yt_watch(vid, ctx, dur):
     return g if g.get('found') else None
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+def fb_resolve(url):
+    """Linki „Udostępnij” z Facebooka (share/r, share/v, share/p, fb.watch) prowadzą przez stronę logowania.
+    Pierwsze przekierowanie zdradza numer posta/filmu – adres /reel/<numer> daje pełny opis i film bez logowania."""
+    u = urllib.parse.urlparse(url)
+    if not (re.search(r'/share/|/story\.php', u.path) or (u.hostname or '').endswith('fb.watch')):
+        return url
+    loc, cur = '', url
+    for _ in range(3):  # kilka kolejnych przekierowań, aż pojawi się story_fbid
+        check_url(cur)
+        req = urllib.request.Request(cur, headers={'User-Agent': 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)'})
+        try:
+            urllib.request.build_opener(_NoRedirect).open(req, timeout=15)
+            break
+        except urllib.error.HTTPError as e:
+            loc = e.headers.get('Location') or ''
+        except Exception:
+            break
+        if not loc:
+            break
+        loc = urllib.parse.urljoin(cur, loc)
+        if 'story_fbid' in loc or '/reel/' in loc or '/videos/' in loc or '/posts/' in loc or '/login' in loc:
+            break
+        cur = loc
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(loc).query)
+    if 'next' in q:  # przekierowanie na logowanie – właściwy adres jest w parametrze next
+        loc = q['next'][0]
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(loc).query)
+    fbid = (q.get('story_fbid') or [''])[0]
+    if fbid.isdigit() and re.search(r'/share/(r|v)/|fb\.watch', url):
+        return 'https://www.facebook.com/reel/%s' % fbid
+    m = re.search(r'facebook\.com/(?:reel|watch/\?v=|[^/]+/videos)/?(\d+)', loc)
+    if m:
+        return 'https://www.facebook.com/reel/%s' % m.group(1)
+    if fbid and (q.get('id') or [''])[0]:
+        return 'https://www.facebook.com/%s/posts/%s/' % (q['id'][0], fbid)
+    return loc if loc.startswith('https://www.facebook.com/') and '/login' not in loc else url
+
+
 def ig_meta_caption(d):
     """og:description z Instagrama ma doklejone „123 likes, 4 comments - autor on data: "…"” – zostawiamy sam opis."""
     m = re.match(r'^[\d.,KkMm\s]+(likes?|polubie\w*)[^-]*-\s*[\w.]+\s+(on|dnia)\s+[^:]+:\s*["“](.*)["”]\.?\s*$', d or '', re.S)
@@ -925,6 +968,11 @@ def _do_import(body):
     if social:
         ig = 'instagram' in host
         site = 'Instagram' if ig else 'TikTok' if 'tiktok' in host else 'YouTube' if ('youtube' in host or 'youtu.be' in host) else 'Facebook'
+        if site == 'Facebook':
+            try:
+                url = fb_resolve(url)
+            except Exception:
+                pass
         yt = yt_id(url) if site == 'YouTube' else None
         if yt:
             url = 'https://www.youtube.com/watch?v=' + yt
@@ -941,6 +989,7 @@ def _do_import(body):
         if info and info.get('description') is not None and not caption:
             caption = (info.get('description') or '').strip()
             title = (info.get('title') or '').strip() or title
+            title = re.sub(r'^[\d.,]+\s*[KMkm]?\s*(views|wyświetle\w*)\s*·\s*[\d.,]+\s*[KMkm]?\s*(reactions|reakcj\w*)\s*\|\s*', '', title)
             dur = info.get('duration') or dur
             thumbs = video_thumbs(info) or thumbs
         if yt and not thumbs:
@@ -1454,7 +1503,7 @@ class H(BaseHTTPRequestHandler):
         if urllib.parse.urlparse(self.path).path.startswith('/sync/'):
             return sync_get(self, urllib.parse.urlparse(self.path).path)
         if urllib.parse.urlparse(self.path).path in ('/health', '/zdrowie'):
-            return self.send(200, {'ok': True, 'v': 12, 'features': ['strona-przez-ai', 'po-polsku', 'youtube-ai', 'synchronizacja', 'komentarze', 'zdjecia', 'lodowka', 'zdjecie-dania', 'instagram-zapas'], 'gemini': bool(GEMINI_KEY), 'gemini_errors': list(GEMINI_ERRS)[-5:], 'ytdlp': bool(shutil.which(YTDLP) or os.path.exists(YTDLP)), 'ffmpeg': bool(shutil.which('ffmpeg'))})
+            return self.send(200, {'ok': True, 'v': 13, 'features': ['facebook-udostepnij', 'strona-przez-ai', 'po-polsku', 'youtube-ai', 'synchronizacja', 'komentarze', 'zdjecia', 'lodowka', 'zdjecie-dania', 'instagram-zapas'], 'gemini': bool(GEMINI_KEY), 'gemini_errors': list(GEMINI_ERRS)[-5:], 'ytdlp': bool(shutil.which(YTDLP) or os.path.exists(YTDLP)), 'ffmpeg': bool(shutil.which('ffmpeg'))})
         self.send(404, {'ok': False, 'error': 'nie znaleziono'})
 
     def do_POST(self):
