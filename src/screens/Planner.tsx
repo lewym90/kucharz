@@ -12,7 +12,7 @@ const SLOTS = ['Śniadanie', 'II śniadanie', 'Obiad', 'Podwieczorek', 'Kolacja'
 const DAYS = ['nd', 'pn', 'wt', 'śr', 'cz', 'pt', 'sb']
 const iso = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
 export default function Planner() {
-  const ix = useIndex()
+  const ix = useIndex(true)
   const [start, setStart] = useState(() => { const d = new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d })
   const [pick, setPick] = useState<{ date: string; slot: string } | null>(null)
   const [q, setQ] = useState('')

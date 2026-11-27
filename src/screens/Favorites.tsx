@@ -11,7 +11,7 @@ import { PageHero, UI } from '../components/Gold'
 
 const PAGE = 40
 export default function Favorites() {
-  const ix = useIndex()
+  const ix = useIndex(true)
   const demoted = useDemoted()
   const [sp, setSp] = useSearchParams()
   const tab = sp.get('tab') ?? 'mine'

@@ -5,11 +5,13 @@ import { db } from '../lib/db'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { toIndex } from '../lib/mine'
 
-export function useIndex(): IndexItem[] | null {
+/** Wszystkie przepisy: wbudowane + własne. Stare przepisy pobrane z całych kanałów (pole ch) są tylko w swoich
+ *  zakładkach w „Moje” – w Odkrywaj, na Starcie i w Lodówce zasłaniały wbudowane przepisy. Planer i Ulubione biorą wszystko. */
+export function useIndex(withChannels = false): IndexItem[] | null {
   const [ix, setIx] = useState<IndexItem[] | null>(null)
   useEffect(() => { loadIndex().then(setIx) }, [])
   const mine = useLiveQuery(() => db.mine.toArray(), [])
-  return useMemo(() => (ix ? [...(mine ?? []).map(toIndex), ...ix] : null), [ix, mine])
+  return useMemo(() => (ix ? [...(mine ?? []).filter(m => withChannels || !m.ch).map(toIndex), ...ix] : null), [ix, mine, withChannels])
 }
 /** Moje przepisy: bez kanału (ch = undefined) albo tylko z danego kanału. */
 export function useMine(ch?: string): IndexItem[] {
