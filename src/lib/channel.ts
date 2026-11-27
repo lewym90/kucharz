@@ -1,4 +1,5 @@
 import { db, setSetting } from './db'
+import { fold } from './keys'
 
 // Pobieranie całych kanałów zostało wyłączone (decyzja właściciela, v0.11.1) – przepisy dodaje się pojedynczymi linkami.
 // Zostaje: rozpoznawanie linków do kanałów (żeby podpowiedzieć, że trzeba wkleić link do jednego filmu)
@@ -26,3 +27,19 @@ export async function deleteChannel(key: string) {
     await db.plan.filter(p => ids.includes(p.rid)).delete(); await db.colls.delete('ch:' + key)
   })
 }
+
+/** Na prośbę właściciela (27.11.2026): usuwa przepisy pobrane kiedyś z kanału „Policzona Szama” (były błędne).
+ *  Rusza tylko przepisy z zakładki tego kanału (pole ch) – przepisy dodane pojedynczo i wbudowane zostają.
+ *  Działa przy każdym starcie, więc posprząta też, gdy takie przepisy przyjdą z innego urządzenia przez synchronizację. */
+const BANNED = ['policzonaszama']
+const norm = (s: string) => fold(s).replace(/[^a-z0-9]/g, '')
+export async function removeBannedChannels() {
+  const colls = await db.colls.filter(c => c.id.startsWith('ch:')).toArray()
+  const keys = new Set(colls.filter(c => BANNED.some(b => norm(`${c.name} ${c.url ?? ''} ${c.id}`).includes(b))).map(c => c.id.slice(3)))
+  const known = new Set(colls.map(c => c.id.slice(3)))
+  for (const m of await db.mine.filter(m => !!m.ch).toArray()) // zakładka bez opisu (np. niedosynchronizowana) – po kluczu albo hashtagu w tytule
+    if (BANNED.some(b => norm(m.ch!).includes(b) || (!known.has(m.ch!) && norm(m.title).includes(b)))) keys.add(m.ch!)
+  for (const k of keys) await deleteChannel(k)
+  return keys.size
+}
+setTimeout(() => { removeBannedChannels().catch(() => {}) }, 1500)
