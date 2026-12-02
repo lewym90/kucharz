@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ArrowLeft, Heart, Clock, Gauge, Users, Minus, Plus, ShoppingCart, CalendarPlus, Star, Play, Lightbulb, Pencil, Trash2, ExternalLink, Camera, ImagePlus, X, Youtube, Sparkles, Loader2 } from 'lucide-react'
+import { ArrowLeft, Heart, Clock, Gauge, Users, Minus, Plus, ShoppingCart, CalendarPlus, Star, Play, Lightbulb, Pencil, Trash2, ExternalLink, Camera, ImagePlus, X, Youtube, Sparkles, Loader2, Share2 } from 'lucide-react'
 import type { Recipe } from '../lib/types'
 import { DIFF, catLabel } from '../lib/types'
 import { loadRecipe } from '../lib/data'
@@ -12,6 +12,7 @@ import { useDemoted } from '../components/hooks'
 import { importFrom, isMine, toRecipe } from '../lib/mine'
 import { delPhoto, processPhoto, putPhoto } from '../lib/photos'
 import { catImg } from '../components/RecipeCard'
+import { ShareSheet } from '../components/ShareSheet'
 
 const SLOTS = ['Śniadanie', 'II śniadanie', 'Obiad', 'Podwieczorek', 'Kolacja']
 export default function RecipeScreen() {
@@ -25,6 +26,7 @@ export default function RecipeScreen() {
   const [date, setDate] = useState(todayLocal())
   const [slot, setSlot] = useState('Obiad')
   const [fill, setFill] = useState<{ busy: boolean; err: string }>({ busy: false, err: '' })
+  const [sharing, setSharing] = useState(false)
   const fav = useLiveQuery(() => db.favs.get(id), [id])
   const rating = useLiveQuery(() => db.ratings.get(id), [id])
   const demoted = useDemoted()
@@ -65,7 +67,10 @@ export default function RecipeScreen() {
         <span className="rhead-img" style={{ backgroundImage: `url(${photo ? photo.data : catImg(r.cat)})` }} />
         <div className="rtop">
           <button className="iconbtn glass" onClick={() => nav(-1)} aria-label="Wróć"><ArrowLeft size={20} /></button>
-          <button className={'iconbtn glass' + (fav ? ' on' : '')} onClick={() => fav ? db.favs.delete(id) : db.favs.put({ id, at: Date.now() })} aria-label="Ulubione"><Heart size={20} fill={fav ? 'currentColor' : 'none'} /></button>
+          <div className="rtop-r">
+            <button className="iconbtn glass" onClick={() => setSharing(true)} aria-label="Udostępnij"><Share2 size={20} /></button>
+            <button className={'iconbtn glass' + (fav ? ' on' : '')} onClick={() => fav ? db.favs.delete(id) : db.favs.put({ id, at: Date.now() })} aria-label="Ulubione"><Heart size={20} fill={fav ? 'currentColor' : 'none'} /></button>
+          </div>
         </div>
         <div className="rtitle">
           {sig && <span className="sig big"><Star size={12} fill="currentColor" /> Signature</span>}
@@ -101,6 +106,7 @@ export default function RecipeScreen() {
         <button className="btn ghost" onClick={async () => { await addRecipeToShopping(r, serv); flash('Dodano do listy zakupów') }}><ShoppingCart size={16} /> Do zakupów</button>
         <button className="btn ghost" onClick={() => setPlanOpen(o => !o)}><CalendarPlus size={16} /> Do planu</button>
       </div>
+      <button className="btn ghost wide" onClick={() => setSharing(true)}><Share2 size={17} /> Udostępnij przepis</button>
       {planOpen && (
         <div className="filters">
           <label>Dzień<input type="date" value={date} onChange={e => setDate(e.target.value)} /></label>
@@ -109,6 +115,7 @@ export default function RecipeScreen() {
         </div>
       )}
       {msg && <div className="toast">{msg}</div>}
+      {sharing && <ShareSheet r={r} photo={photo?.data ?? null} onClose={() => setSharing(false)} />}
       <section className="section">
         <div className="section-h"><h2>Składniki</h2>
           <div className="stepper"><Users size={16} /><button onClick={() => setServ(s => Math.max(1, s - 1))} aria-label="Mniej porcji"><Minus size={16} /></button><b>{serv}</b><button onClick={() => setServ(s => s + 1)} aria-label="Więcej porcji"><Plus size={16} /></button></div>

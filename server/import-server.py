@@ -1473,6 +1473,165 @@ def sync_post(self, path):
 
 
 # ───────────────────────── HTTP ─────────────────────────
+
+# ───────────────────────── udostępnianie przepisu (link z podglądem)
+SHARE_DB = os.environ.get('SHARE_DB', os.path.join(os.path.dirname(SYNC_DB), 'shares.db'))
+APP_URL = os.environ.get('APP_URL', 'https://lewym90.github.io/kucharz/').rstrip('/') + '/'
+CATS_PL = {'sniadanie': 'Śniadanie', 'obiad': 'Obiad', 'zupa': 'Zupa', 'makaron': 'Makaron', 'kolacja': 'Kolacja', 'salatka': 'Sałatka',
+           'przekaska': 'Przekąska', 'ciasto': 'Ciasto', 'deser': 'Deser', 'napoj': 'Napój', 'drink': 'Drink', 'sos': 'Sos'}
+share_lock = threading.Lock()
+share_hits = defaultdict(deque)
+_share_db = None
+
+
+def share_db():
+    global _share_db
+    if _share_db is None:
+        c = sqlite3.connect(SHARE_DB, check_same_thread=False, timeout=30)
+        c.execute('PRAGMA journal_mode=WAL')
+        c.execute('CREATE TABLE IF NOT EXISTS shares(id TEXT PRIMARY KEY, recipe TEXT, photo BLOB, mime TEXT, created REAL, views INTEGER DEFAULT 0)')
+        _share_db = c
+    return _share_db
+
+
+def _txt(v, n):
+    return re.sub(r'\s+', ' ', str(v or '')).strip()[:n]
+
+
+def _int(v, d, lo, hi):
+    try:
+        return min(hi, max(lo, int(float(v))))
+    except Exception:
+        return d
+
+
+def clean_shared(r):
+    """Tylko znane pola i rozsądne długości – na serwer trafia przepis, nic więcej."""
+    if not isinstance(r, dict):
+        raise Fail('bad', 'Brak przepisu.')
+    ing = []
+    for i in (r.get('ing') or [])[:80]:
+        if not isinstance(i, dict) or not _txt(i.get('n'), 160):
+            continue
+        q = i.get('q')
+        ing.append({'n': _txt(i.get('n'), 160), 'q': q if isinstance(q, (int, float)) and 0 <= q < 100000 else None, 'u': _txt(i.get('u'), 24) or None})
+    steps = [str(x).strip()[:1500] for x in (r.get('steps') or [])[:60] if str(x).strip()]
+    out = {
+        'title': _txt(r.get('title'), 160) or 'Przepis', 'sum': _txt(r.get('sum'), 600), 'cat': r.get('cat') if r.get('cat') in CATS_PL else 'obiad',
+        'min': _int(r.get('min'), 30, 1, 10000), 'rest': _int(r.get('rest'), 0, 0, 10000),
+        'diff': _int(r.get('diff'), 2, 1, 4), 'serv': _int(r.get('serv'), 2, 1, 50),
+        'cuisine': _txt(r.get('cuisine'), 60), 'tags': [_txt(t, 30) for t in (r.get('tags') or [])[:12] if _txt(t, 30) and t != 'signature'],
+        'ing': ing, 'steps': steps, 'tip': str(r.get('tip') or '').strip()[:800] or None,
+        'src': _txt(r.get('src'), 500) if re.match(r'^https?://', str(r.get('src') or '')) else '',
+        'from': _txt(r.get('from'), 40),
+    }
+    if not ing and not steps:
+        raise Fail('bad', 'Przepis jest pusty.')
+    return out
+
+
+def share_create(handler, body):
+    ip = (handler.headers.get('X-Forwarded-For') or handler.client_address[0]).split(',')[0].strip()
+    q, now = share_hits[ip], time.time()
+    while q and now - q[0] > 3600:
+        q.popleft()
+    if len(q) >= 40:
+        raise Fail('limit', 'Za dużo udostępnień naraz. Spróbuj za chwilę.')
+    q.append(now)
+    rec = clean_shared(body.get('recipe'))
+    photo, mime = None, None
+    m = re.match(r'^data:(image/(?:jpeg|png|webp));base64,(.+)$', str(body.get('photo') or ''), re.S)
+    if m:
+        try:
+            photo = base64.b64decode(m.group(2), validate=False)
+            mime = m.group(1)
+        except Exception:
+            photo = None
+        if photo and len(photo) > 2_500_000:
+            photo, mime = None, None
+    data = json.dumps(rec, ensure_ascii=False)
+    with share_lock:
+        c = share_db()
+        old = c.execute('SELECT id FROM shares WHERE recipe=? AND ifnull(length(photo),0)=?', (data, len(photo or b''))).fetchone()
+        if old:  # ten sam przepis udostępniony drugi raz – ten sam link
+            return old[0]
+        for _ in range(5):
+            sid = secrets.token_urlsafe(6).replace('-', 'x').replace('_', 'y')
+            if not c.execute('SELECT 1 FROM shares WHERE id=?', (sid,)).fetchone():
+                break
+        c.execute('INSERT INTO shares(id, recipe, photo, mime, created) VALUES(?,?,?,?,?)', (sid, data, photo, mime, now))
+        c.commit()
+    return sid
+
+
+def share_get(sid):
+    if not re.match(r'^[\w]{4,20}$', sid or ''):
+        return None
+    with share_lock:
+        row = share_db().execute('SELECT recipe, photo IS NOT NULL, mime FROM shares WHERE id=?', (sid,)).fetchone()
+        if row:
+            share_db().execute('UPDATE shares SET views=views+1 WHERE id=?', (sid,))
+            share_db().commit()
+    return row
+
+
+def public_base(handler):
+    env = os.environ.get('PUBLIC_URL')
+    if env:
+        return env.rstrip('/')
+    host = (handler.headers.get('X-Forwarded-Host') or handler.headers.get('Host') or '').split(',')[0].strip()
+    return 'https://%s/kucharz-import' % host
+
+
+def share_page(handler, sid):
+    """Strona pod linkiem: podgląd dla Messengera/WhatsAppa (og:) i natychmiastowe przejście do aplikacji."""
+    row = share_get(sid)
+    esc = lambda t: html.escape(t or '', quote=True)
+    if not row:
+        body = '<!doctype html><meta charset="utf-8"><title>Przepis niedostępny</title><p>Ten przepis nie jest już dostępny.</p>'
+        b = body.encode()
+        handler.send_response(404)
+    else:
+        r = json.loads(row[0])
+        base = public_base(handler)
+        img = '%s/share/%s/photo' % (base, sid) if row[1] else '%simg/cat/%s.webp' % (APP_URL, r['cat'])
+        desc = r['sum'] or '%s · %d składników · %d min' % (CATS_PL.get(r['cat'], 'Przepis'), len(r['ing']), r['min'])
+        app = '%s#/udostepniony/%s' % (APP_URL, sid)
+        body = ('<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+                '<title>%(t)s – Książka Kucharska</title><meta name="description" content="%(d)s">'
+                '<meta property="og:type" content="article"><meta property="og:site_name" content="Książka Kucharska">'
+                '<meta property="og:title" content="%(t)s"><meta property="og:description" content="%(d)s">'
+                '<meta property="og:image" content="%(i)s"><meta property="og:url" content="%(u)s"><meta name="twitter:card" content="summary_large_image">'
+                '<meta http-equiv="refresh" content="0;url=%(a)s"><style>body{background:#0b0a09;color:#f4ede0;font:17px -apple-system,system-ui,sans-serif;'
+                'display:grid;place-items:center;min-height:90vh;text-align:center}a{color:#e2b75a}</style></head><body>'
+                '<p>Otwieram przepis <b>%(t)s</b>…<br><br><a href="%(a)s">Otwórz przepis</a></p>'
+                '<script>location.replace(%(aj)s)</script></body></html>') % {
+            't': esc(r['title']), 'd': esc(desc), 'i': esc(img), 'u': esc('%s/p/%s' % (base, sid)), 'a': esc(app), 'aj': json.dumps(app)}
+        b = body.encode()
+        handler.send_response(200)
+    handler.send_header('Content-Type', 'text/html; charset=utf-8')
+    handler.send_header('Content-Length', str(len(b)))
+    handler.send_header('Cache-Control', 'public, max-age=300')
+    handler.end_headers()
+    handler.wfile.write(b)
+
+
+def share_photo(handler, sid):
+    if not re.match(r'^[\w]{4,20}$', sid or ''):
+        return handler.send(404, {'ok': False})
+    with share_lock:
+        row = share_db().execute('SELECT photo, mime FROM shares WHERE id=?', (sid,)).fetchone()
+    if not row or not row[0]:
+        return handler.send(404, {'ok': False, 'error': 'brak zdjęcia'})
+    handler.send_response(200)
+    handler.send_header('Content-Type', row[1] or 'image/jpeg')
+    handler.send_header('Content-Length', str(len(row[0])))
+    handler.send_header('Cache-Control', 'public, max-age=31536000, immutable')
+    handler.send_header('Access-Control-Allow-Origin', '*')
+    handler.end_headers()
+    handler.wfile.write(row[0])
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -1500,16 +1659,40 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        gp = urllib.parse.urlparse(self.path).path
+        m = re.match(r'^/p/([\w]+)/?$', gp)
+        if m:
+            return share_page(self, m.group(1))
+        m = re.match(r'^/share/([\w]+)/photo$', gp)
+        if m:
+            return share_photo(self, m.group(1))
+        m = re.match(r'^/share/([\w]+)$', gp)
+        if m:
+            row = share_get(m.group(1))
+            if not row:
+                return self.send(404, {'ok': False, 'code': 'gone', 'error': 'Tego przepisu nie ma już na serwerze.'})
+            return self.send(200, {'ok': True, 'recipe': json.loads(row[0]), 'photo': '%s/share/%s/photo' % (public_base(self), m.group(1)) if row[1] else None})
         if urllib.parse.urlparse(self.path).path.startswith('/sync/'):
             return sync_get(self, urllib.parse.urlparse(self.path).path)
         if urllib.parse.urlparse(self.path).path in ('/health', '/zdrowie'):
-            return self.send(200, {'ok': True, 'v': 13, 'features': ['facebook-udostepnij', 'strona-przez-ai', 'po-polsku', 'youtube-ai', 'synchronizacja', 'komentarze', 'zdjecia', 'lodowka', 'zdjecie-dania', 'instagram-zapas'], 'gemini': bool(GEMINI_KEY), 'gemini_errors': list(GEMINI_ERRS)[-5:], 'ytdlp': bool(shutil.which(YTDLP) or os.path.exists(YTDLP)), 'ffmpeg': bool(shutil.which('ffmpeg'))})
+            return self.send(200, {'ok': True, 'v': 14, 'features': ['udostepnianie', 'facebook-udostepnij', 'strona-przez-ai', 'po-polsku', 'youtube-ai', 'synchronizacja', 'komentarze', 'zdjecia', 'lodowka', 'zdjecie-dania', 'instagram-zapas'], 'gemini': bool(GEMINI_KEY), 'gemini_errors': list(GEMINI_ERRS)[-5:], 'ytdlp': bool(shutil.which(YTDLP) or os.path.exists(YTDLP)), 'ffmpeg': bool(shutil.which('ffmpeg'))})
         self.send(404, {'ok': False, 'error': 'nie znaleziono'})
 
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
         if path.startswith('/sync/'):
             return sync_post(self, path)
+        if path == '/share':
+            n = int(self.headers.get('Content-Length') or 0)
+            if n <= 0 or n > 4_000_000:
+                return self.send(413, {'ok': False, 'error': 'Przepis ze zdjęciem jest za duży.'})
+            try:
+                sid = share_create(self, json.loads(self.rfile.read(n)))
+            except Fail as e:
+                return self.send(429 if e.code == 'limit' else 422, {'ok': False, 'code': e.code, 'error': e.msg})
+            except Exception:
+                return self.send(400, {'ok': False, 'error': 'Zły format danych.'})
+            return self.send(200, {'ok': True, 'id': sid, 'url': '%s/p/%s' % (public_base(self), sid)})
         if path == '/channel':
             return self.send(410, {'ok': False, 'code': 'gone', 'error': 'Pobieranie całych kanałów zostało wyłączone. Dodawaj przepisy pojedynczymi linkami.'})
         if path not in ('/import', '/create'):

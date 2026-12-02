@@ -14,6 +14,7 @@ import Profile from './screens/Profile'
 import Sources from './screens/Sources'
 import AddRecipe from './screens/AddRecipe'
 import Onboarding from './screens/Onboarding'
+import SharedRecipe from './screens/SharedRecipe'
 import { getSetting, setSetting } from './lib/db'
 import { leftOf, stopAlarm, useTimers } from './lib/timerStore'
 import './lib/channel'
@@ -37,7 +38,7 @@ export default function App() {
   }, [])
   const hideNav = loc.pathname.startsWith('/cook/')
   if (splash || !ready) return <div className="splash"><img src={import.meta.env.BASE_URL + 'img/splash.webp'} alt="Książka Kucharska" /></div>
-  if (onboard) return <Onboarding onDone={() => { setSetting('onboarded', true); setOnboard(false); nav('/') }} />
+  if (onboard && !loc.pathname.startsWith('/udostepniony/')) return <Onboarding onDone={() => { setSetting('onboarded', true); setOnboard(false); nav('/') }} />
   return (
     <div className={'app' + (hideNav ? ' nonav' : '') + (loc.pathname === '/' ? ' ishome' : '')}>
       <GoldDefs />
@@ -47,6 +48,7 @@ export default function App() {
           <Route path="/" element={<Home />} />
           <Route path="/odkrywaj" element={<Library />} />
           <Route path="/przepis/:id" element={<RecipeScreen />} />
+          <Route path="/udostepniony/:sid" element={<SharedRecipe />} />
           <Route path="/cook/:id" element={<Cook />} />
           <Route path="/lodowka" element={<Fridge />} />
           <Route path="/plan" element={<Planner />} />

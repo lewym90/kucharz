@@ -279,3 +279,24 @@ input::placeholder, textarea::placeholder { color: #8f887c; }
   .bgl::after, .app.ishome .bgl::after { opacity: 1; background: rgba(11,10,9,.74); }
   .page { max-width: 760px; margin: 0 auto; }
 }
+
+/* ── udostępnianie przepisu ── */
+.rtop-r { display: flex; gap: 10px; }
+.sheet-h { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.sheet-h h2 { margin: 0; font: 500 26px/1.1 var(--serif); color: #f5eee2; }
+.sharesheet { display: grid; gap: 12px; max-height: 88vh; overflow-y: auto; }
+.sharecard { position: relative; display: flex; align-items: stretch; min-height: 104px; border-radius: 18px; overflow: hidden; isolation: isolate;
+  border: 1px solid transparent; background: var(--panel) padding-box, var(--goldline) border-box; box-shadow: 0 12px 26px rgba(0,0,0,.55), 0 0 16px rgba(226,183,90,.14); }
+.sharecard-img { position: absolute; top: 0; right: 0; bottom: 0; width: 48%; z-index: -1; background-size: cover; background-position: center;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0,0,0,.6) 30%, #000 70%); mask-image: linear-gradient(90deg, transparent 0%, rgba(0,0,0,.6) 30%, #000 70%); }
+.sharecard-body { display: flex; flex-direction: column; gap: 6px; padding: 13px 16px; max-width: 74%; justify-content: center; }
+.sharecard-body b { font: 500 19px/1.2 var(--serif); color: #f6f0e6; text-shadow: 0 2px 8px rgba(0,0,0,.8); }
+.sharecard-body small { color: #c9bfae; font-size: 12.5px; }
+.sharelink { margin: 0; font-size: 12px; color: var(--mut); word-break: break-all; text-align: center; user-select: all; -webkit-user-select: all; }
+.sharedlbl { align-self: flex-start; display: inline-block; margin-bottom: 8px; padding: 4px 11px; border-radius: 99px; font: 600 10.5px/1.2 -apple-system, system-ui, sans-serif;
+  letter-spacing: 1.6px; text-transform: uppercase; color: #2a1b05; background: var(--goldmetal); box-shadow: 0 0 12px rgba(226,183,90,.4); }
+.sharedbox { display: grid; gap: 10px; padding: 14px 16px; border-radius: 18px; margin: 6px 0 4px;
+  border: 1px solid transparent; background: var(--panel) padding-box, var(--goldline) border-box; box-shadow: 0 12px 26px rgba(0,0,0,.5); }
+.sharedbox p { margin: 0; color: #e8dfcf; line-height: 1.45; }
+.sharedbox p svg { color: var(--gold); vertical-align: -3px; }
+.sharedbox .link { justify-self: center; font-size: 14px; }

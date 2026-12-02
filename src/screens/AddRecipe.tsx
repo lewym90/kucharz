@@ -6,6 +6,7 @@ import { db } from '../lib/db'
 import { PhotoPair, delPhoto, processPhoto, putPhoto, shrinkForUpload } from '../lib/photos'
 import { Draft, emptyDraft, importFrom, ingToLine, lineToIng, saveMine, toDraft } from '../lib/mine'
 import { isChannelUrl, isFacebookProfile } from '../lib/channel'
+import { shareIdFrom } from '../lib/share'
 import { PageHero, UI } from '../components/Gold'
 
 type Mode = 'link' | 'text' | 'photo' | 'manual'
@@ -72,11 +73,14 @@ export default function AddRecipe() {
 
   const openEditor = (d: Draft) => { setDraft(d); setIngTxt(d.ing.map(ingToLine).join('\n')); setStepTxt(d.steps.join('\n\n')) }
   const paste = async () => {
-    try { const t = (await navigator.clipboard.readText()).trim(); if (/^https?:\/\//.test(t) && !/\s/.test(t)) { setUrl(t); setMode('link') } else { setText(t); setMode('text') } }
+    try { const t = (await navigator.clipboard.readText()).trim(); const sid = shareIdFrom(t); if (sid) { nav('/udostepniony/' + sid); return } if (/^https?:\/\//.test(t) && !/\s/.test(t)) { setUrl(t); setMode('link') } else { setText(t); setMode('text') } }
     catch { setErr('Nie mogę odczytać schowka. Wklej ręcznie w pole poniżej (przytrzymaj pole i wybierz „Wklej”).') }
   }
   const [warn, setWarn] = useState('')
   const run = async () => {
+    // link do przepisu udostępnionego z Książki Kucharskiej – gotowy przepis, bez AI
+    const sid = mode === 'link' ? shareIdFrom(url) : null
+    if (sid) { nav('/udostepniony/' + sid); return }
     setErr(''); setWarn(''); setBusy(true); setPhase(0); started.current = Date.now()
     try {
       const input = mode === 'link' ? { url: url.trim() } : mode === 'photo' ? { images: shots.map(({ mime, data }) => ({ mime, data })) } : { text: text.trim() }
