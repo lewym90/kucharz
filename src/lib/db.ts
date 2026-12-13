@@ -11,6 +11,9 @@ export type Setting = { k: string; v: any }
 export type Mine = Recipe & { at: number; ch?: string; edited?: boolean }
 export type PhotoRow = { id: string; data: string }
 export type SyncMeta = { k: string; h: string }
+/** Film przepisu zapisany na tym urządzeniu (nie idzie do synchronizacji ani do kopii zapasowej – za duży). */
+export type VideoRow = { id: string; data: ArrayBuffer }
+export type VideoMeta = { id: string; mime: string; size: number; w?: number | null; h?: number | null; dur?: number | null; src: string; at: number }
 export type Collection = { id: string; name: string; rids: string[]; url?: string; at?: number; fixV?: number }
 
 class KDB extends Dexie {
@@ -26,6 +29,8 @@ class KDB extends Dexie {
   photos!: Table<PhotoRow, string>
   thumbs!: Table<PhotoRow, string>
   syncmeta!: Table<SyncMeta, string>
+  videos!: Table<VideoRow, string>
+  vmeta!: Table<VideoMeta, string>
   constructor() {
     super('ksiazka-kucharska')
     this.version(1).stores({
@@ -34,6 +39,7 @@ class KDB extends Dexie {
     this.version(2).stores({ mine: 'id,at' })
     this.version(3).stores({ photos: 'id', thumbs: 'id' })
     this.version(4).stores({ syncmeta: 'k' })
+    this.version(5).stores({ videos: 'id', vmeta: 'id' })
   }
 }
 export const db = new KDB()

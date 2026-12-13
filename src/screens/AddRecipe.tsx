@@ -7,6 +7,7 @@ import { PhotoPair, delPhoto, processPhoto, putPhoto, shrinkForUpload } from '..
 import { Draft, emptyDraft, importFrom, ingToLine, lineToIng, saveMine, toDraft } from '../lib/mine'
 import { isChannelUrl, isFacebookProfile } from '../lib/channel'
 import { shareIdFrom } from '../lib/share'
+import { isVideoSrc, startVideo, wirToken } from '../lib/video'
 import { PageHero, UI } from '../components/Gold'
 
 type Mode = 'link' | 'text' | 'photo' | 'manual'
@@ -113,6 +114,8 @@ export default function AddRecipe() {
     if (steps.length < 1 && !(editId && draft.src)) { setErr('Dodaj przynajmniej jeden krok.'); return }
     const id = await saveMine({ ...draft, ing, steps }, editId ?? undefined)
     if (photoDirty) { if (photo) await putPhoto(id, photo); else await delPhoto(id) }
+    // nowy przepis z filmu: film od razu pobiera się do aplikacji (gdy telefon jest połączony z Wirem)
+    if (!editId && isVideoSrc(draft.src) && await wirToken()) startVideo(id, draft.src)
     nav('/przepis/' + encodeURIComponent(id), { replace: true })
   }
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft(d => (d ? { ...d, [k]: v } : d))

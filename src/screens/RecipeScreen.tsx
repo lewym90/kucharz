@@ -13,6 +13,8 @@ import { importFrom, isMine, toRecipe } from '../lib/mine'
 import { delPhoto, processPhoto, putPhoto } from '../lib/photos'
 import { catImg } from '../components/RecipeCard'
 import { ShareSheet } from '../components/ShareSheet'
+import { VideoPanel } from '../components/VideoPanel'
+import { deleteVideo, isVideoSrc } from '../lib/video'
 
 const SLOTS = ['Śniadanie', 'II śniadanie', 'Obiad', 'Podwieczorek', 'Kolacja']
 export default function RecipeScreen() {
@@ -85,6 +87,7 @@ export default function RecipeScreen() {
       </div>
       <p className="lead">{r.sum}</p>
       <div className="tags">{r.tags.filter(t => t !== 'signature').map(t => <span key={t}>{t}</span>)}</div>
+      {isMine(id) && isVideoSrc(r.src) && <VideoPanel rid={id} src={r.src} poster={photo?.data} />}
       <div className="actions">
         <label className="btn ghost"><input type="file" accept="image/*" hidden onChange={e => { onPhoto(e.target.files?.[0]); e.target.value = '' }} />
           {photo ? <><ImagePlus size={16} /> Zmień zdjęcie</> : <><Camera size={16} /> Dodaj zdjęcie</>}</label>
@@ -93,10 +96,10 @@ export default function RecipeScreen() {
       {isMine(id) && (
         <div className="actions">
           <Link className="btn ghost" to={`/edytuj/${encodeURIComponent(id)}`}><Pencil size={16} /> Edytuj</Link>
-          <button className="btn ghost" onClick={async () => { if (confirm('Usunąć ten przepis z „Moich przepisów”?')) { await db.mine.delete(id); await db.favs.delete(id); await db.ratings.delete(id); await db.hist.delete(id); await db.plan.filter(p => p.rid === id).delete(); await delPhoto(id); nav('/ulubione', { replace: true }) } }}><Trash2 size={16} /> Usuń</button>
+          <button className="btn ghost" onClick={async () => { if (confirm('Usunąć ten przepis z „Moich przepisów”?')) { await db.mine.delete(id); await db.favs.delete(id); await db.ratings.delete(id); await db.hist.delete(id); await db.plan.filter(p => p.rid === id).delete(); await delPhoto(id); await deleteVideo(id); nav('/ulubione', { replace: true }) } }}><Trash2 size={16} /> Usuń</button>
         </div>
       )}
-      {isMine(id) && /^https?:\/\//.test(r.src) && <p className="muted small"><a className="srclink" href={r.src} target="_blank" rel="noreferrer"><ExternalLink size={13} /> Źródło przepisu</a></p>}
+      {isMine(id) && /^https?:\/\//.test(r.src) && !isVideoSrc(r.src) && <p className="muted small"><a className="srclink" href={r.src} target="_blank" rel="noreferrer"><ExternalLink size={13} /> Źródło przepisu</a></p>}
       {isMine(id) && !noSteps && /^https?:\/\//.test(r.src) && (fill.busy
         ? <div className="loadbox"><Loader2 className="spin" size={22} /><div><b>Oglądam film i układam przepis od nowa…</b><small>Zwykle 30 sekund do 2 minut.</small></div></div>
         : <button className="btn ghost wide" onClick={fillSteps}><Sparkles size={17} /> Ułóż przepis od nowa z AI</button>)}
@@ -129,7 +132,7 @@ export default function RecipeScreen() {
         {noSteps ? (
           <div className="nosteps">
             <p>W opisie nie ma sposobu przygotowania – autor pokazuje go w filmie. AI może obejrzeć film i spisać cały przepis.</p>
-            {/^https?:\/\//.test(r.src) && <a className="btn ghost wide" href={r.src} target="_blank" rel="noreferrer"><Youtube size={18} /> Obejrzyj film</a>}
+            {/^https?:\/\//.test(r.src) && !isVideoSrc(r.src) && <a className="btn ghost wide" href={r.src} target="_blank" rel="noreferrer"><Youtube size={18} /> Obejrzyj film</a>}
             {/^https?:\/\//.test(r.src) && (fill.busy
               ? <div className="loadbox"><Loader2 className="spin" size={22} /><div><b>Oglądam film i spisuję przepis…</b><small>Zwykle 30 sekund do 2 minut.</small></div></div>
               : <button className="btn gold wide" onClick={fillSteps}><Sparkles size={18} /> Spisz przepis z filmu (AI)</button>)}

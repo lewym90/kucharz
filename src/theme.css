@@ -300,3 +300,21 @@ input::placeholder, textarea::placeholder { color: #8f887c; }
 .sharedbox p { margin: 0; color: #e8dfcf; line-height: 1.45; }
 .sharedbox p svg { color: var(--gold); vertical-align: -3px; }
 .sharedbox .link { justify-self: center; font-size: 14px; }
+
+/* ── film przepisu ── */
+.vidbox { margin: 10px 0 6px; border-radius: 20px; overflow: hidden; border: 1px solid transparent;
+  background: #000 padding-box, var(--goldline) border-box; box-shadow: 0 16px 34px rgba(0,0,0,.6), 0 0 18px rgba(226,183,90,.14); }
+.vidbox video, .vidph { display: block; width: 100%; max-height: 70vh; background: #000; }
+.vidph { height: 220px; display: grid; place-items: center; color: var(--gold); }
+.vidrow { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 14px; background: var(--panel); font-size: 13.5px; color: #d8cfbf; }
+.vidrow span { display: inline-flex; align-items: center; gap: 6px; }
+.vidrow svg { color: var(--gold); }
+.vidactions { display: grid; gap: 10px; margin: 10px 0 6px; }
+.vidactions .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.vidactions .row2 .btn { justify-content: center; text-decoration: none; }
+.vidload { margin: 10px 0 6px; }
+.vidload > div { flex: 1; }
+.vidload .progress { height: 5px; border-radius: 3px; margin-top: 8px; overflow: hidden; }
+.vidload .progress div { height: 100%; transition: width .3s; }
+.wirbox { display: grid; gap: 10px; padding: 14px 16px; border-radius: 18px; border: 1px solid transparent; background: var(--panel) padding-box, var(--goldline) border-box; }
+.wirbox p { margin: 0; color: #e8dfcf; line-height: 1.45; font-size: 14.5px; }

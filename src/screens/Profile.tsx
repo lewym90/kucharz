@@ -5,6 +5,7 @@ import { exportBackup, importBackup, getSetting, setSetting } from '../lib/db'
 import { todayLocal } from '../lib/format'
 import { DEFAULT_IMPORT_URL, pingServer } from '../lib/mine'
 import { SyncPanel } from '../components/SyncPanel'
+import { VideoSettings } from '../components/VideoSettings'
 import { PageHero, UI } from '../components/Gold'
 
 export default function Profile() {
@@ -39,6 +40,7 @@ export default function Profile() {
         <Link className="row" to="/zrodla"><span><FileText size={16} /> Źródła i licencje</span><ChevronRight size={18} /></Link>
       </div>
       <SyncPanel />
+      <VideoSettings />
       <section className="section"><div className="section-h"><h2>Kopia zapasowa</h2></div>
         <p className="muted">Kopia do pliku: przepisy, zdjęcia, ulubione, oceny, notatki, plan, lista zakupów i lodówka. Wczytanie kopii dokłada jej zawartość do tego, co jest na urządzeniu – niczego nie kasuje.</p>
         <div className="actions"><button className="btn gold" onClick={doExport}><Download size={16} /> Eksportuj</button>

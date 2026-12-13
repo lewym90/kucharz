@@ -21,8 +21,9 @@ export const isSocialSource = (url: string) => SOCIAL.test(url)
 /** Usuwa zakładkę kanału: wszystkie jej przepisy, zdjęcia, oceny i wpisy w planie. */
 export async function deleteChannel(key: string) {
   const ids = (await db.mine.filter(m => m.ch === key).toArray()).map(m => m.id)
-  await db.transaction('rw', [db.mine, db.photos, db.thumbs, db.favs, db.ratings, db.hist, db.plan, db.colls], async () => {
+  await db.transaction('rw', [db.mine, db.photos, db.thumbs, db.favs, db.ratings, db.hist, db.plan, db.colls, db.videos, db.vmeta], async () => {
     await db.mine.bulkDelete(ids); await db.photos.bulkDelete(ids); await db.thumbs.bulkDelete(ids)
+    await db.videos.bulkDelete(ids); await db.vmeta.bulkDelete(ids)
     await db.favs.bulkDelete(ids); await db.ratings.bulkDelete(ids); await db.hist.bulkDelete(ids)
     await db.plan.filter(p => ids.includes(p.rid)).delete(); await db.colls.delete('ch:' + key)
   })
